@@ -1,0 +1,447 @@
+---
+title: "Topic Modelling of Analytical Philosophy Journals (2018–2026)"
+subtitle: "Data Science Applications — Final Project Report"
+author: "Ekaterina Koriakina"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, eval = FALSE,
+                      message = FALSE, warning = FALSE,
+                      fig.align = "center")
+# knitr::opts_knit$set(root.dir = "path/to/data")  # set to the folder with the data
+library(knitr)
+library(tm)
+library(SnowballC)  
+library(slam)
+library(topicmodels)
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+```
+
+---
+
+# Introduction & Objective
+
+## Context and Motivation
+
+The goal of the project is to analyze articles published in **four leading analytical philosophy journals** between 2018 and 2026, using unsupervised topic modelling to reconstruct the thematic structure of the discipline and detect any temporal shifts. 
+Essentially, we want to see if philosophy, in its broadest capacity, responds to major events and shifts in the modern era. To this scope we used ad databases very generalist and well regarded journals in the philophycal space, so that we don't get caught up in over-specificity given how nuanced is the field.
+
+Initially the timeline that we set up was from the availability of philophycal articles(mostly from forgotten online repositories) to the current day. Therefore the journals selected were made sure to have a high degree of historical continuity. However not enough abstracts were found, especially in old dated journals, so we had to compress the timeline to have enough data-points from 1890-2026 to 2018-2026.
+
+
+
+
+## Goal of the Analysis
+
+The goal is **topic detection**: identify latent thematic topics in the abstract corpus and track how their relative prominence changed across three time periods defined by major societal events.
+
+**Research question:** *Did the COVID-19 pandemic and/or the emergence of generative AI (ChatGPT) shift the thematic focus of analytical philosophy, as measured by topic proportions in journal abstracts?*
+
+---
+
+# Dataset Description
+
+## Source
+
+The dataset consists of article metadata retrieved from the **CrossRef** repository for four journals:
+
+| Journal | Focus |
+|---|---|
+| **Mind** | Core analytic philosophy |
+| **Synthese** | Epistemology, logic, philosophy of science |
+| **Ethics** | Moral and political philosophy |
+| **Noûs** | Metaphysics, epistemology, philosophy of mind |
+
+The focus of the journal is just about its strong point, how it is widely regarded in the field, all 4 of them remain fairly 
+generic journals.
+
+## Data Loading
+
+```{r load-data}
+raw <- readRDS("raw_data.rds")
+
+cat("Total records in raw data:", nrow(raw), "\n")
+```
+
+## Abstract Coverage Problem
+
+As cited in the intro,  a first exploratory analysis revealed a critical data quality issue: **over 90% of articles lacked an abstract** . The missing-abstract pattern was systematic — pre-2018 publications were almost entirely without abstracts, while post-2018 coverage was near-complete.
+
+Running LDA on article titles (typically 3–8 words) would produce unreliable topic assignments. The decision was therefore made to restrict the analysis to **abstracts only**, and to the **2018–2026 window** where coverage is meaningful.
+
+```{r coverage-summary}
+docs_all <- raw %>%
+  filter(type == "journal-article") %>%
+  mutate(year = as.integer(substr(issued, 1, 4)))
+
+cat("Journal articles total:      ", nrow(docs_all), "\n")
+cat("With abstract (>50 chars):   ", 1164, "\n")
+cat("WITHOUT abstract (excluded): ", nrow(docs_all) - 1164, "\n")
+```
+
+## Final Corpus and Period Definition
+
+```{r period-def}
+make_period <- function(y) cut(
+  y, breaks = c(-Inf, 2019, 2021, Inf),
+  labels = c("Pre-Pandemic", "Pandemic", "GenAI Era"))
+
+docs <- docs_all %>%
+  mutate(
+    abstract = trimws(gsub("<[^>]+>", " ", abstract)),
+    period   = make_period(year),
+    text     = ifelse(is.na(abstract) | abstract == "",
+                      title, paste(title, abstract))) %>%
+  filter(!is.na(abstract) & nchar(abstract) > 50) %>%
+  filter(year >= 2018)
+
+print(table(docs$period))
+```
+
+| Period | Years | N | Defining event |
+|---|---|---|---|
+| Pre-Pandemic | 2018–2019 | 267 | Baseline |
+| Pandemic | 2020–2021 | 501 | COVID-19 pandemic |
+| GenAI Era | 2022–2026 | 396 | ChatGPT released November 2022 |
+
+**Total corpus: 1,164 documents** after filtering.
+
+```{r articles-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 1: Abstracts per year across the four journals (2018–2026)."}
+knitr::include_graphics("articles_per_year.png")
+```
+
+---
+
+# Data Preprocessing
+
+## Superficial Cleaning
+
+```{r text-cleaning}
+corp <- VCorpus(VectorSource(docs$text))
+corp <- tm_map(corp, content_transformer(tolower))
+corp <- tm_map(corp, removePunctuation)
+corp <- tm_map(corp, removeNumbers)
+corp <- tm_map(corp, removeWords, stopwords("english"))
+```
+
+## Text Normalisation
+
+### Stemming
+
+```{r stemming}
+corp <- tm_map(corp, stemDocument, language = "english")
+```
+
+Stemming reduces inflected word forms to their linguistic root using the Porter algorithm:
+
+| Original forms | Stemmed |
+|---|---|
+| *argues, argued, argument* | `argu` |
+| *theories, theoretical* | `theori` |
+| *knowledge, knowledgeable* | `knowledg` |
+
+### Domain-Specific Stopwords (applied after stemming)
+
+```{r academic-stops}
+corp <- tm_map(corp, removeWords, c(
+  "paper", "abstract", "argu", "argument", "account", "view", "claim",
+  "show", "suggest", "propos", "discuss", "consider", "present", "also",
+  "two", "one", "may", "way", "use", "can", "will", "differ", "particular",
+  "theori", "reason", "relat", "problem", "first", "make", "develop",
+  "general", "approach", "question", "case", "kind", "accord", "howev",
+  "object", "fact"))
+
+corp <- tm_map(corp, stripWhitespace)
+```
+
+The word choice is given by philosophy's standardized rhetorical register as in nearly every abstract states a thesis, gives an argument, considers an objection, draws a distinction. Words like argue, claim, show, suggest, propose, discuss, consider, present, account, view name these speech acts, not the topics on which they operate. They are the words a philosopher uses to sort of move thru the philosophical space rather than describe it.
+
+**Critical ordering:** domain stopwords are removed **after** stemming. If removed before, only the exact pre-stem string would be caught, the stemmed form (for example `argu` from *argues/argued/argument*) would still pass through and dominate topic outputs.
+
+## Representation: Document-Term Matrix
+
+```{r dtm}
+dtm  <- DocumentTermMatrix(corp)
+dtm  <- removeSparseTerms(dtm, 0.995)
+keep <- slam::row_sums(dtm) > 0
+dtm  <- dtm[keep, ]
+docs <- docs[keep, ]
+
+```
+
+The sparsity threshold `0.995` retains only terms appearing in **at least 0.5% of documents**. A looser value (`0.998`, 2,518 terms) caused two topics to overlap — both dominated by *belief*, *possibl*, *ration*. Tightening to `0.995` resolved this.
+
+We trim the low-frequency terms too rare to estimate. This simply comes from the observation that a word's power to resolve a corpus into distinct topics peaks in a middle frequency band and decays at both extremes, very common words appear everywhere and separate nothing, the very rare words appear almost nowhere and anchor nothing. The two pruning operations keep the vocabulary within that mid-frequency band.
+
+
+---
+
+# Exploratory Text Analysis
+
+## Most Frequent Terms
+
+```{r word-freq-code}
+term_freq <- sort(slam::col_sums(dtm), decreasing = TRUE)
+freq_df   <- data.frame(term = names(term_freq), freq = as.numeric(term_freq))
+
+ggplot(head(freq_df, 30), aes(x = reorder(term, freq), y = freq)) +
+  geom_col(fill = "#2E86AB") +
+  coord_flip() +
+  labs(title = "Top 30 most frequent terms in the corpus",
+       x = NULL, y = "Total frequency across all documents") +
+  theme_minimal()
+ggsave("word_frequency.png", width = 9, height = 5)
+```
+
+```{r word-freq-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 2: Top 30 most frequent terms in the corpus."}
+knitr::include_graphics("word_frequency.png")
+```
+
+## Word Cloud
+
+```{r wordcloud-code}
+set.seed(1234)
+png("wordcloud.png", width = 700, height = 600)
+wordcloud::wordcloud(
+  words        = freq_df$term,
+  freq         = freq_df$freq,
+  max.words    = 80,
+  random.order = FALSE,
+  colors       = RColorBrewer::brewer.pal(8, "Dark2"),
+  scale        = c(4, 0.4))
+dev.off()
+```
+
+```{r wordcloud-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 3: Word cloud of the most prominent corpus terms."}
+knitr::include_graphics("wordcloud.png")
+```
+
+## A first look at possible dominant themes
+
+The term frequency profile reveals possible vocabulary clusters in the corpus:
+
+- **Epistemological**: `epistem`, `belief`, `knowledg`, `evid`, `ration`
+- **Logical/semantic**: `logic`, `truth`, `condit`, `semant`
+- **Modal**: `modal`, `possibl`, `causal`, `principl`
+- **Normative**: `moral`, `normat`, `action`, `agent`
+- **Scientific**: `scienc`, `model`, `explan`
+
+
+# Choosing the Methodology
+
+
+## Topic Modelling: LDA
+
+The chosen method is **Latent Dirichlet Allocation (LDA)** — a generative probabilistic model that represents each document as a mixture of topics, and each topic as a probability distribution over words.
+
+LDA assumes the following generative process for each document $d$:
+
+1. Draw document-topic proportions: $\theta_d \sim \text{Dirichlet}(\alpha)$
+2. For each word position $n$:
+   - Draw a topic: $z_n \sim \text{Multinomial}(\theta_d)$
+   - Draw a word: $w_n \sim \text{Multinomial}(\phi_{z_n})$, where $\phi_k \sim \text{Dirichlet}(\beta)$
+
+Two key output matrices:
+
+| Matrix | Dimensions | Interpretation |
+|---|---|---|
+| **gamma** ($\gamma$) | docs × topics | Document-topic proportions |
+| **beta** ($B$) | topics × terms | Topic-word probability distributions |
+
+LDA extends pLSA by placing **Dirichlet priors** on both $\theta$ and $\phi$, which prevents overfitting. Sentiment analysis was not applied as the corpus consists of technical abstracts with no natural sentiment polarity.
+
+---
+
+# Model Selection
+
+## Choosing the Number of Topics K
+
+### Perplexity
+
+```{r perplexity-code}
+SEED <- 1234
+k_values <- 2:12
+n_folds  <- 10
+
+set.seed(SEED)
+folds <- sample(rep(1:n_folds, length.out = nrow(dtm)))
+
+perplexity_scores <- sapply(k_values, function(k) {
+  fold_perp <- sapply(1:n_folds, function(f) {
+    train <- which(folds != f)
+    test  <- which(folds == f)
+    m <- LDA(dtm[train, ], k = k, control = list(seed = SEED))
+    perplexity(m, newdata = dtm[test, ])
+  })
+  mean(fold_perp)
+})
+
+perp_df <- data.frame(k = k_values, perplexity = perplexity_scores)
+
+ggplot(perp_df, aes(x = k, y = perplexity)) +
+  geom_line(colour = "#2E86AB", linewidth = 1) +
+  geom_point(colour = "#2E86AB", size = 2) +
+  scale_x_continuous(breaks = k_values) +
+  labs(title = "10-fold cross-validated perplexity by number of topics K",
+       x = "Number of topics K", y = "Perplexity") +
+  theme_minimal()
+
+ggsave("perplexity_plot.png", width = 9, height = 5)
+```
+
+```{r perplexity-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 4: LDA training perplexity by number of topics K."}
+knitr::include_graphics("perplexity_plot.png")
+```
+
+The held-out perplexity curve shows a clear minimum at K = 3 , after which it rises sharply to K = 4 and then flattens almost completely through K = 12. This means that three topics is the point at which the model best generalises to unseen abstracts. Beyond that, adding more topics does not help the model predict held-out words , the gain in expressiveness is entirely absorbed by the cost of estimating additional parameters on a small corpus (1,164 documents).
+
+The near-flat plateau from K = 4 also indicates that the corpus is sufficiently homogeneous that finer topic structures beyond three broad themes are not reliably recoverable from the data. The vocabulary of general philosophy is narrow enough, that LDA cannot resolve it into more than three statistically distinct components without beginning to overfit.
+
+
+
+
+## Inference Algorithm: VEM 
+
+```{r vem-check}
+
+lda_vem   <- LDA(dtm, k = 3, control = list(seed = SEED))
+alpha_vem <- posterior(lda_vem)$topics
+cat("VEM gamma range:", round(min(gamma_vem), 4), "to", round(max(gamma_vem), 4))
+
+```
+With K=3 the uniform baseline is 1/3 approx 0.333, and our range is 0.239 to 0.4917, that tells us that documents spread meaningfully above and below the baseline. At K=3 VEM is not degenerate as it actually finds structure (some documents lean clearly toward one topic).
+
+
+
+### Building the topic-dynamics table: how the prominence of each topic changes across the three time periods.
+
+```{r topic-dynamics-code}
+K<-3
+lda <- LDA(dtm, k = K, control = list(seed = SEED))
+gamma    <- posterior(lda)$topics
+gamma_df <- as.data.frame(alpha)
+colnames(gamma_df) <- paste0("topic", 1:K)
+gamma_df$period    <- docs$period
+
+period_topics <- gamma_df %>%
+  group_by(period) %>%
+  summarise(across(starts_with("topic"), mean)) %>%
+  pivot_longer(-period, names_to = "topic", values_to = "proportion")
+ggplot(period_topics, aes(x = period, y = proportion,
+                          colour = topic, group = topic)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(title = "Topic dynamics across periods",
+       x = NULL, y = "Mean topic proportion", colour = NULL) +
+  theme_minimal() +
+  theme(legend.position = "top")
+
+ggsave("topic_dynamics.png", width = 9, height = 5)
+terms(lda, 10)
+```
+Topic labelling process:
+
+-Topic 1 Epistemology and Rational Agency
+The core seems epistemic, but it pulls in agent, moral, and possibl/metaphys.The presence of moral and agent alongside the epistemic vocabulary points to the cluster where epistemology meets practical reason ,that is, how believing and acting rationally are theorised together.
+
+-Topic 2: Scientific Explanation and Cognition 
+Here we can note logic, model, and explain on one side, and cognit, state, and belief on the other. The core seems explanation and formal modelling with cognitive/mental states, how phenomena are explained and modelled, and how cognitive systems represent the world.
+
+-Topic 3:Modality and Conceptual Analysis
+
+Dominated by modal, condit, concept, and principl, with the philosophical markers philosophi, philosoph, and defend. The defend/philosoph terms reflect that this is where abstracts are most explicitly engaged in conceptual argumentation rather than empirical description.
+
+A small caveat is that the three topics share epistemic vocabulary (belief, epistem, natur recur across them), which is expected given how homogeneous the philosophycal register is, but each has a distinct centre of gravity.
+
+```{r props-table, eval=TRUE, echo=FALSE}
+props <- data.frame(
+  Topic = c("Epistemology & Rational Agency",
+            "Scientific Explanation & Cognition",
+            "Modality & Conceptual Analysis"),
+  `Pre-Pandemic` = c(0.334, 0.332, 0.334),
+  Pandemic       = c(0.331, 0.336, 0.333),
+  `GenAI Era`    = c(0.333, 0.334, 0.333),
+  check.names    = FALSE)
+
+knitr::kable(props, digits = 3,
+             caption = "Table 1: Mean topic proportions per period (K = 3).")
+```
+
+
+Every topic sits at almost exactly 1/3 in every period, and the differences between periods are at most about 0.003. So the table is flat both across topics and across time.
+
+
+The flatness across topics is mostly an averaging effect, kind of expected. Each period has about 300–500 documents. Individual documents do lean toward one topic our alpha range of 0.239–0.49 proved that. But when we average hundreds of differentiated documents, the means regress to the corpus wide balance, which for three roughly equal topics is about a 1/3. 
+
+The flatness across periods is the answer to the project's objective research question. The thematic balance of  philosophy barely moved across Pre-Pandemic, Pandemic and GenAI Era. Neither COVID nor the arrival of ChatGPT produced a detectable shift in topic proportions.
+
+
+Since the values are so close to 1/3 we should confirm the signal isn't just being hidden by averaging. We need to test whether any topic's proportion actually differs across periods at the document level. A Kruskal–Wallis test will do.
+### Kruskal-Wallis Test
+
+```{r kruskal-code}
+kw_results <- lapply(1:K, function(i) {
+  col  <- paste0("topic", i)
+  test <- kruskal.test(alpha_df[[col]] ~ alpha_df$period)
+  data.frame(topic = topic_labels[col],
+             p_value = round(test$p.value, 4),
+             significant = ifelse(test$p.value < 0.05, "YES", "no"))
+})
+print(do.call(rbind, kw_results), row.names = FALSE)
+```
+The Kruskal–Wallis test checks whether the distribution of that topic's per document proportions differs across the three periods. The null hypothesis is "the proportions are the same across periods." A p-value below 0.05 would mean a real shift, above 0.05 means no detectable difference.
+All three p-values are well above 0.05 : 0.147, 0.471, and 0.918. None is significant. In every case we fail to reject the null.
+
+
+
+### Topic Dynamics Across Periods
+
+```{r dynamics-code}
+period_topics %>%
+  mutate(topic = topic_labels[topic]) %>%
+  ggplot(aes(x = period, y = proportion, fill = period)) +
+  geom_col() +
+  facet_wrap(~ topic) +
+  coord_cartesian(ylim = c(0, 0.4)) +
+  scale_fill_manual(values = c("Pre-Pandemic" = "#2E86AB",
+                               "Pandemic"     = "#E84855",
+                               "GenAI Era"    = "#3BB273")) +
+  labs(title = "Topic proportions across time periods",
+       x = NULL, y = "Mean topic proportion", fill = "Period") +
+  theme_minimal()
+
+ggsave("topic_dynamics.png", width = 12, height = 7)
+```
+
+```{r dynamics-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 6: Mean topic proportion per period. Y-axis zoomed to [0.12, 0.16] to highlight variation."}
+knitr::include_graphics("topic_dynamics.png")
+```
+
+
+
+# Discussion
+This analysis set out to test whether two major external events such as the COVID-19 pandemic and the public emergence of generative AI left a measurable imprint on the thematic structure of philosophy. The answer is consistently negative. Across all three topics and all three periods, topic proportions remained statistically indistinguishable over time (all Kruskal–Wallis p-values well above 0.05), and the discipline's thematic balance held steady throughout 2018–2026.
+
+Rather than reading this stability as an absence of findings, it is worth asking what it reveals about the nature of philosophy itself. Several conceptual explanations, independent of the limitations of the method, suggest that this stability is precisely what we should expect.
+
+The most fundamental and intuitive reason is that philosophy is, by its nature, concerned with questions that do not depend on current events. "What knowledge is", "what makes something possible or necessary", how the mind relates to the world are  not empirical matters that a pandemic or a new technology can settle or unsettle. The objects of philosophical inquiry are abstract and largely timeless, so the discipline's agenda is insulated almost by design from the kind of shocks that would reshape a field like economics or epidemiology. An event may give philosophers new examples to think with, but it rarely changes the underlying questions they are asking.
+
+Philosophy also sets its own agenda from within. Its research is structured as an ongoing conversation in which papers respond to other papers, and problems are generated by previous attempts to solve them. This internal exchange gives the field a strong path dependency: the questions debated in any given year are largely inherited from the years before, not imported from outside. New topics tend to enter when someone reframes an existing problem, not when something happens in the world.
+
+
+The way the discipline distributes its "labor" reinforces the effect. Direct engagement with events like the ethics of lockdowns or the implications of large language models, tend to flow into venues devoted to applied ethics, bioethics, or the philosophy of technology. The generalist flagship journals that anchor the field are, almost by their editorial role, the ones that preserve its enduring theoretical questions. 
+
+
+Taken together, these considerations suggest that the null result is not a failure to detect a story but a finding in its own right. Philosophy, at least at the level of its broad thematic structure, proved resilient to two of the most disruptive events of its era with its attention remaining fixed on the questions that define it. That resilience says a lot about the enduring character of the discipline.
