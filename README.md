@@ -13,4 +13,5 @@ Final project for **Data Science Applications**, MSc in Statistical Sciences, Un
 
 **Result.** A null result: topic proportions stay at about 1/3 in every period (differences ≤ 0.003), and no Kruskal–Wallis test is significant (p = 0.147, 0.471, 0.918). The report discusses why generalist philosophy journals are expected to be stable.
 
-`report.Rmd` contains the full analysis and write-up. The raw CrossRef data (`.rds`) is not included because of its size.
+## Data and how to run
+`report.Rmd` contains the full analysis and write-up. The raw CrossRef data (`raw_data.rds`) is not included because of its size. Comparable data can be downloaded from the public CrossRef REST API (for example with the `rcrossref` package) by querying the four journals by ISSN. Save it as `raw_data.rds` in the same folder as `report.Rmd` and knit the file.
