@@ -15,7 +15,7 @@ output:
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, eval = FALSE,
+knitr::opts_chunk$set(echo = TRUE, eval = TRUE,
                       message = FALSE, warning = FALSE,
                       fig.align = "center")
 # knitr::opts_knit$set(root.dir = "path/to/data")  # set to the folder with the data
@@ -118,7 +118,14 @@ print(table(docs$period))
 
 **Total corpus: 1,164 documents** after filtering.
 
-```{r articles-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 1: Abstracts per year across the four journals (2018–2026)."}
+```{r articles-plot, echo=FALSE, fig.cap="Figure 1: Abstracts per year across the four journals (2018–2026)."}
+p_year <- docs %>%
+  mutate(journal = ifelse(grepl("^No", container.title), "Noûs", container.title)) %>%
+  ggplot(aes(x = factor(year), fill = journal)) +
+  geom_bar() +
+  labs(x = "Year", y = "Number of abstracts", fill = "Journal") +
+  theme_minimal()
+ggsave("articles_per_year.png", p_year, width = 9, height = 5)
 knitr::include_graphics("articles_per_year.png")
 ```
 
@@ -221,7 +228,7 @@ wordcloud::wordcloud(
   random.order = FALSE,
   colors       = RColorBrewer::brewer.pal(8, "Dark2"),
   scale        = c(4, 0.4))
-dev.off()
+invisible(dev.off())
 ```
 
 ```{r wordcloud-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 3: Word cloud of the most prominent corpus terms."}
@@ -301,7 +308,7 @@ ggplot(perp_df, aes(x = k, y = perplexity)) +
 ggsave("perplexity_plot.png", width = 9, height = 5)
 ```
 
-```{r perplexity-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 4: LDA training perplexity by number of topics K."}
+```{r perplexity-plot, eval=TRUE, echo=FALSE, fig.cap="Figure 4: 10-fold cross-validated perplexity by number of topics K."}
 knitr::include_graphics("perplexity_plot.png")
 ```
 
