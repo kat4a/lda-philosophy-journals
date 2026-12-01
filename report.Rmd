@@ -36,9 +36,9 @@ library(tidyr)
 ## Context and Motivation
 
 The goal of the project is to analyze articles published in **four leading analytical philosophy journals** between 2018 and 2026, using unsupervised topic modelling to reconstruct the thematic structure of the discipline and detect any temporal shifts. 
-Essentially, we want to see if philosophy, in its broadest capacity, responds to major events and shifts in the modern era. To this scope we used ad databases very generalist and well regarded journals in the philophycal space, so that we don't get caught up in over-specificity given how nuanced is the field.
+Essentially, we want to see if philosophy, in its broadest capacity, responds to major events and shifts in the modern era. To this end we used as databases very generalist and well regarded journals in the philosophical space, so that we don't get caught up in over-specificity given how nuanced is the field.
 
-Initially the timeline that we set up was from the availability of philophycal articles(mostly from forgotten online repositories) to the current day. Therefore the journals selected were made sure to have a high degree of historical continuity. However not enough abstracts were found, especially in old dated journals, so we had to compress the timeline to have enough data-points from 1890-2026 to 2018-2026.
+Initially the timeline that we set up was from the availability of philosophical articles(mostly from forgotten online repositories) to the current day. Therefore the journals selected were made sure to have a high degree of historical continuity. However not enough abstracts were found, especially in old dated journals, so we had to compress the timeline to have enough data-points from 1890-2026 to 2018-2026.
 
 
 
@@ -166,7 +166,7 @@ corp <- tm_map(corp, removeWords, c(
 corp <- tm_map(corp, stripWhitespace)
 ```
 
-The word choice is given by philosophy's standardized rhetorical register as in nearly every abstract states a thesis, gives an argument, considers an objection, draws a distinction. Words like argue, claim, show, suggest, propose, discuss, consider, present, account, view name these speech acts, not the topics on which they operate. They are the words a philosopher uses to sort of move thru the philosophical space rather than describe it.
+The word choice is given by philosophy's standardized rhetorical register as in nearly every abstract states a thesis, gives an argument, considers an objection, draws a distinction. Words like argue, claim, show, suggest, propose, discuss, consider, present, account, view name these speech acts, not the topics on which they operate. They are the words a philosopher uses to sort of move through the philosophical space rather than describe it.
 
 **Critical ordering:** domain stopwords are removed **after** stemming. If removed before, only the exact pre-stem string would be caught, the stemmed form (for example `argu` from *argues/argued/argument*) would still pass through and dominate topic outputs.
 
@@ -317,7 +317,7 @@ The near-flat plateau from K = 4 also indicates that the corpus is sufficiently 
 ```{r vem-check}
 
 lda_vem   <- LDA(dtm, k = 3, control = list(seed = SEED))
-alpha_vem <- posterior(lda_vem)$topics
+gamma_vem <- posterior(lda_vem)$topics
 cat("VEM gamma range:", round(min(gamma_vem), 4), "to", round(max(gamma_vem), 4))
 
 ```
@@ -331,7 +331,7 @@ With K=3 the uniform baseline is 1/3 approx 0.333, and our range is 0.239 to 0.4
 K<-3
 lda <- LDA(dtm, k = K, control = list(seed = SEED))
 gamma    <- posterior(lda)$topics
-gamma_df <- as.data.frame(alpha)
+gamma_df <- as.data.frame(gamma)
 colnames(gamma_df) <- paste0("topic", 1:K)
 gamma_df$period    <- docs$period
 
@@ -350,6 +350,10 @@ ggplot(period_topics, aes(x = period, y = proportion,
 
 ggsave("topic_dynamics.png", width = 9, height = 5)
 terms(lda, 10)
+
+topic_labels <- c(topic1 = "Epistemology & Rational Agency",
+                  topic2 = "Scientific Explanation & Cognition",
+                  topic3 = "Modality & Conceptual Analysis")
 ```
 Topic labelling process:
 
@@ -363,7 +367,7 @@ Here we can note logic, model, and explain on one side, and cognit, state, and b
 
 Dominated by modal, condit, concept, and principl, with the philosophical markers philosophi, philosoph, and defend. The defend/philosoph terms reflect that this is where abstracts are most explicitly engaged in conceptual argumentation rather than empirical description.
 
-A small caveat is that the three topics share epistemic vocabulary (belief, epistem, natur recur across them), which is expected given how homogeneous the philosophycal register is, but each has a distinct centre of gravity.
+A small caveat is that the three topics share epistemic vocabulary (belief, epistem, natur recur across them), which is expected given how homogeneous the philosophical register is, but each has a distinct centre of gravity.
 
 ```{r props-table, eval=TRUE, echo=FALSE}
 props <- data.frame(
@@ -383,7 +387,7 @@ knitr::kable(props, digits = 3,
 Every topic sits at almost exactly 1/3 in every period, and the differences between periods are at most about 0.003. So the table is flat both across topics and across time.
 
 
-The flatness across topics is mostly an averaging effect, kind of expected. Each period has about 300–500 documents. Individual documents do lean toward one topic our alpha range of 0.239–0.49 proved that. But when we average hundreds of differentiated documents, the means regress to the corpus wide balance, which for three roughly equal topics is about a 1/3. 
+The flatness across topics is mostly an averaging effect, kind of expected. Each period has about 300–500 documents. Individual documents do lean toward one topic our gamma range of 0.239–0.49 proved that. But when we average hundreds of differentiated documents, the means regress to the corpus wide balance, which for three roughly equal topics is about a 1/3. 
 
 The flatness across periods is the answer to the project's objective research question. The thematic balance of  philosophy barely moved across Pre-Pandemic, Pandemic and GenAI Era. Neither COVID nor the arrival of ChatGPT produced a detectable shift in topic proportions.
 
@@ -394,7 +398,7 @@ Since the values are so close to 1/3 we should confirm the signal isn't just bei
 ```{r kruskal-code}
 kw_results <- lapply(1:K, function(i) {
   col  <- paste0("topic", i)
-  test <- kruskal.test(alpha_df[[col]] ~ alpha_df$period)
+  test <- kruskal.test(gamma_df[[col]] ~ gamma_df$period)
   data.frame(topic = topic_labels[col],
              p_value = round(test$p.value, 4),
              significant = ifelse(test$p.value < 0.05, "YES", "no"))
